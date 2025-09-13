@@ -1,6 +1,6 @@
 # SimpleWebCam for Android
 
-这是一个基于 [SimpleWebCam](https://bitbucket.org/neuralassembly/simplewebcam/src) 项目现代化改造的 Android USB 摄像头库。
+这是一个基于 [SimpleWebCam](https://bitbucket.org/neuralassembly/simplewebcam/src) 项目改造的 Android USB 摄像头库。
 
 项目通过 JNI 调用底层的 C++ 代码，使用 V4L2 (Video4Linux2) 直接与 USB 摄像头硬件通信，提供了一个健壮且易于集成的 `CameraPreview` 组件，用于在 Android 应用中显示 USB 摄像头的实时视频流。
 
