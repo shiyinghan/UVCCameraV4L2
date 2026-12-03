@@ -3,6 +3,7 @@ package com.yuy.uvccamlib;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.location.GnssStatus;
@@ -35,6 +36,9 @@ public class CameraPreview extends SurfaceView implements SurfaceHolder.Callback
 	static final int IMG_WIDTH=640;
 	static final int IMG_HEIGHT=480;
 
+	private int frameWidth=IMG_WIDTH;
+	private int frameHeight=IMG_HEIGHT;
+
 	// The following variables are used to draw camera images.
     private int winWidth=0;
     private int winHeight=0;
@@ -48,6 +52,9 @@ public class CameraPreview extends SurfaceView implements SurfaceHolder.Callback
     // JNI functions
     public native int prepareCamera(int videoid);
     public native void processCamera();
+    public native byte[] getFrameData();
+    public native int getFrameWidth();
+    public native int getFrameHeight();
     public native void stopCamera();
     public native void pixeltobmp(Bitmap bitmap);
     static {
@@ -89,6 +96,12 @@ public class CameraPreview extends SurfaceView implements SurfaceHolder.Callback
 	}
 
 	public void startPreview() {
+		// 安全检查：Surface 还没准备好时不能启动预览线程
+		if (bmp == null) {
+			Log.e(TAG, "Surface is not ready, skip startPreview");
+			return;
+		}
+
 		// 安全检查：如果线程已经在运行，就直接返回，防止重复启动
 		if (mainLoop != null) {
 			return;
@@ -98,7 +111,20 @@ public class CameraPreview extends SurfaceView implements SurfaceHolder.Callback
 		if (!cameraExists) {
 			// 如果未准备好（比如在 stopPreview 后），就重新进行准备
 			if (prepareCamera(cameraId) != -1) {
-				// 准备成功后，重置状态
+				frameWidth = getFrameWidth();
+				frameHeight = getFrameHeight();
+				if (frameWidth <= 0 || frameHeight <= 0) {
+					frameWidth = IMG_WIDTH;
+					frameHeight = IMG_HEIGHT;
+				}
+				Log.i(TAG, "frame size: " + frameWidth + "x" + frameHeight);
+
+				if (bmp == null || bmp.getWidth() != frameWidth || bmp.getHeight() != frameHeight) {
+					if (bmp != null && !bmp.isRecycled()) {
+						bmp.recycle();
+					}
+					bmp = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888);
+				}
 				cameraExists = true;
 			} else {
 				// 如果准备失败，记录错误并退出，不启动无效的线程
@@ -134,28 +160,35 @@ public class CameraPreview extends SurfaceView implements SurfaceHolder.Callback
     @Override
     public void run() {
         while (cameraExists) {
-        	//obtaining display area to draw a large image
+        	// obtaining display area to draw a large image
         	if(winWidth==0){
         		winWidth=this.getWidth();
         		winHeight=this.getHeight();
 
-        		if(winWidth*3/4<=winHeight){
-        			dw = 0;
-        			dh = (winHeight-winWidth*3/4)/2;
-        			rate = ((float)winWidth)/IMG_WIDTH;
-        			rect = new Rect(dw,dh,dw+winWidth-1,dh+winWidth*3/4-1);
-        		}else{
-        			dw = (winWidth-winHeight*4/3)/2;
-        			dh = 0;
-        			rate = ((float)winHeight)/IMG_HEIGHT;
-        			rect = new Rect(dw,dh,dw+winHeight*4/3 -1,dh+winHeight-1);
-        		}
+        		float scale = Math.min((float)winWidth/frameWidth, (float)winHeight/frameHeight);
+        		int scaledWidth = Math.max(1, Math.round(frameWidth*scale));
+        		int scaledHeight = Math.max(1, Math.round(frameHeight*scale));
+        		dw = (winWidth-scaledWidth)/2;
+        		dh = (winHeight-scaledHeight)/2;
+        		rate = scale;
+        		rect = new Rect(dw,dh,dw+scaledWidth-1,dh+scaledHeight-1);
         	}
-        	
-        	// obtaining a camera image (pixel data are stored in an array in JNI).
+
+        	// obtaining a camera image (MJPG bytes or YUYV pixels are stored in JNI).
         	processCamera();
-        	// camera image to bmp
-        	pixeltobmp(bmp);
+
+        	byte[] jpeg = getFrameData();
+        	if (jpeg != null && jpeg.length > 0) {
+        		Bitmap decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+        		if (decoded != null) {
+        			if (bmp != null && !bmp.isRecycled()) {
+        				bmp.recycle();
+        			}
+        			bmp = decoded;
+        		}
+        	} else {
+        		pixeltobmp(bmp);
+        	}
         	
             Canvas canvas = getHolder().lockCanvas();
             if (canvas != null)

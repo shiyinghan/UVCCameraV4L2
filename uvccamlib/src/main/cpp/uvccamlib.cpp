@@ -24,20 +24,51 @@ int queryVideoDevice(void){
     for(int i=0 ; i< 10 ; i++){
         sprintf(dev_name,"/dev/video%d",i);
 
-        int fd = open(dev_name, O_RDWR);
-        LOGI("open %s fd = %d", dev_name, fd);
-        if (fd != -1) {
-            struct v4l2_capability cap;
-            if (-1 != ioctl(fd, VIDIOC_QUERYCAP, &cap)) {
-                LOGE("device %d has VIDIOC_QUERYCAP", i);
-                if (strstr((const char *)cap.bus_info, "usb")) {
-                    LOGI("Found a USB camera at /dev/video%d", i);
-                    select = i;
-                }
-            }
-
-            close(fd);
+        struct stat st;
+        if (-1 == stat(dev_name, &st)) {
+            LOGI("stat %s failed: errno=%d(%s)", dev_name, errno, strerror (errno));
+            continue;
         }
+        if (!S_ISCHR (st.st_mode)) {
+            LOGI("%s is not a character device", dev_name);
+            continue;
+        }
+
+        int fd = open(dev_name, O_RDWR | O_CLOEXEC);
+        int open_errno = errno;
+        LOGI("open %s fd=%d errno=%d(%s)", dev_name, fd,
+             fd < 0 ? open_errno : 0, fd < 0 ? strerror (open_errno) : "success");
+        if (fd < 0) {
+            continue;
+        }
+
+        struct v4l2_capability cap;
+        CLEAR (cap);
+        if (-1 == xioctl(fd, VIDIOC_QUERYCAP, &cap)) {
+            LOGE("VIDIOC_QUERYCAP %s failed: errno=%d(%s)", dev_name, errno, strerror (errno));
+            close(fd);
+            continue;
+        }
+        cap.bus_info[sizeof(cap.bus_info) - 1] = '\0';
+
+        if (!(cap.capabilities & V4L2_CAP_VIDEO_CAPTURE)) {
+            LOGI("%s is not a video capture node, capabilities=0x%08x", dev_name, cap.capabilities);
+            close(fd);
+            continue;
+        }
+
+        if (strstr((const char *)cap.bus_info, "usb")) {
+            if (select < 0) {
+                LOGI("Found a USB camera at %s", dev_name);
+                select = i;
+            } else {
+                LOGI("%s is another USB capture node, skip it", dev_name);
+            }
+        } else {
+            LOGI("%s is a video capture node, bus_info='%s'", dev_name, cap.bus_info);
+        }
+
+        close(fd);
     }
     return select;
 
@@ -123,10 +154,18 @@ int initdevice(void)
     fmt.fmt.pix.height      = IMG_HEIGHT;
 
     fmt.fmt.pix.pixelformat = V4L2_PIX_FMT_YUYV;
-    fmt.fmt.pix.field       = V4L2_FIELD_INTERLACED;
+    fmt.fmt.pix.field       = V4L2_FIELD_ANY;
 
     if (-1 == xioctl (fd, VIDIOC_S_FMT, &fmt))
         return errnoexit ("VIDIOC_S_FMT");
+
+    LOGI("negotiated format: %ux%u fourcc=0x%08x bytesperline=%u sizeimage=%u field=%d",
+         fmt.fmt.pix.width, fmt.fmt.pix.height, fmt.fmt.pix.pixelformat,
+         fmt.fmt.pix.bytesperline, fmt.fmt.pix.sizeimage, fmt.fmt.pix.field);
+
+    current_pixelformat = fmt.fmt.pix.pixelformat;
+    frame_width = fmt.fmt.pix.width;
+    frame_height = fmt.fmt.pix.height;
 
     min = fmt.fmt.pix.width * 2;
     if (fmt.fmt.pix.bytesperline < min)
@@ -289,7 +328,23 @@ int readframe(void)
 
     assert (buf.index < n_buffers);
 
-    processimage (buffers[buf.index].start);
+    if (current_pixelformat == V4L2_PIX_FMT_MJPEG) {
+        size_t used = buf.bytesused;
+        if (used > jpeg_frame_capacity) {
+            unsigned char *tmp = (unsigned char *) realloc (jpeg_frame, used);
+            if (tmp != NULL) {
+                jpeg_frame = tmp;
+                jpeg_frame_capacity = used;
+            }
+        }
+        if (jpeg_frame != NULL && used <= jpeg_frame_capacity && used > 0) {
+            memcpy (jpeg_frame, buffers[buf.index].start, used);
+            jpeg_frame_size = used;
+        }
+    } else {
+        jpeg_frame_size = 0;
+        processimage (buffers[buf.index].start);
+    }
 
     if (-1 == xioctl (fd, VIDIOC_QBUF, &buf))
         return errnoexit ("VIDIOC_QBUF");
@@ -464,6 +519,10 @@ Java_com_yuy_uvccamlib_CameraPreview_prepareCamera( JNIEnv* env,jobject thiz, ji
     LOGI("videoid = %d", videoid);
     if(videoid == -1){
         videoid = queryVideoDevice();
+        if (videoid < 0) {
+            LOGE("No available V4L2 USB camera found");
+            return ERROR_LOCAL;
+        }
     }
 
     ret = opendevice(videoid);
@@ -501,6 +560,33 @@ Java_com_yuy_uvccamlib_CameraPreview_processCamera( JNIEnv* env,
 }
 
 extern "C"
+JNIEXPORT jbyteArray JNICALL
+Java_com_yuy_uvccamlib_CameraPreview_getFrameData(JNIEnv* env,jobject thiz){
+    if (jpeg_frame == NULL || jpeg_frame_size == 0) {
+        return NULL;
+    }
+
+    jbyteArray array = env->NewByteArray(jpeg_frame_size);
+    if (array == NULL) {
+        return NULL;
+    }
+    env->SetByteArrayRegion(array, 0, jpeg_frame_size, (const jbyte *)jpeg_frame);
+    return array;
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_yuy_uvccamlib_CameraPreview_getFrameWidth(JNIEnv* env,jobject thiz){
+    return frame_width;
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_yuy_uvccamlib_CameraPreview_getFrameHeight(JNIEnv* env,jobject thiz){
+    return frame_height;
+}
+
+extern "C"
 JNIEXPORT void JNICALL
 Java_com_yuy_uvccamlib_CameraPreview_stopCamera(JNIEnv* env,jobject thiz){
 
@@ -512,6 +598,11 @@ Java_com_yuy_uvccamlib_CameraPreview_stopCamera(JNIEnv* env,jobject thiz){
 
     if(rgb) free(rgb);
     if(ybuf) free(ybuf);
+
+    if(jpeg_frame) free(jpeg_frame);
+    jpeg_frame = NULL;
+    jpeg_frame_size = 0;
+    jpeg_frame_capacity = 0;
 
     fd = -1;
 

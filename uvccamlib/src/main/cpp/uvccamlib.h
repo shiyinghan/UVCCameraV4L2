@@ -49,6 +49,13 @@ static unsigned int     n_buffers       = 0;
 int *rgb = NULL;
 int *ybuf = NULL;
 
+static unsigned int current_pixelformat = V4L2_PIX_FMT_YUYV;
+static int frame_width = IMG_WIDTH;
+static int frame_height = IMG_HEIGHT;
+static unsigned char *jpeg_frame = NULL;
+static size_t jpeg_frame_size = 0;
+static size_t jpeg_frame_capacity = 0;
+
 int yuv_tbl_ready=0;
 int y1192_tbl[256];
 int v1634_tbl[256];
@@ -78,5 +85,8 @@ void yuyv422toABGRY(unsigned char *src);
 
 extern "C" JNIEXPORT jint JNICALL Java_com_yuy_uvccamlib_CameraPreview_prepareCamera( JNIEnv* env,jobject thiz, jint videoid);
 extern "C" JNIEXPORT void JNICALL Java_com_yuy_uvccamlib_CameraPreview_processCamera( JNIEnv* env,jobject thiz);
+extern "C" JNIEXPORT jbyteArray JNICALL Java_com_yuy_uvccamlib_CameraPreview_getFrameData(JNIEnv* env,jobject thiz);
+extern "C" JNIEXPORT jint JNICALL Java_com_yuy_uvccamlib_CameraPreview_getFrameWidth(JNIEnv* env,jobject thiz);
+extern "C" JNIEXPORT jint JNICALL Java_com_yuy_uvccamlib_CameraPreview_getFrameHeight(JNIEnv* env,jobject thiz);
 extern "C" JNIEXPORT void JNICALL  Java_com_yuy_uvccamlib_CameraPreview_stopCamera(JNIEnv* env,jobject thiz);
 extern "C" JNIEXPORT void JNICALL  Java_com_yuy_uvccamlib_CameraPreview_pixeltobmp( JNIEnv* env,jobject thiz,jobject bitmap);

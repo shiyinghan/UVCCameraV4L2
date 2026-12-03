@@ -26,6 +26,16 @@ android {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
     }
+
+    signingConfigs {
+        debug {
+            storeFile file('./../platform.keystore')
+            storePassword 'android'
+            keyAlias 'android'
+            keyPassword 'android'
+        }
+    }
+
 }
 
 dependencies {
